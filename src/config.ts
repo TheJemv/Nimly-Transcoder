@@ -57,11 +57,13 @@ export const config = {
   apiPort: num('MEDIA_API_PORT', 8787),
   signedUrlTtl: num('SIGNED_URL_TTL', 21600),
   segmentProxy: bool('SEGMENT_PROXY', false),
+  // Caché en memoria del playlist ya firmado (segundos). 0 = desactivada.
+  playlistCacheSeconds: num('PLAYLIST_CACHE_SECONDS', 300),
 
   // Tope del lado CORTO del video (vertical -> ancho; horizontal -> alto).
   // `TARGET_HEIGHT` se mantiene como alias por compatibilidad con .env viejos.
   targetShortEdge: numAny(['TARGET_SHORT_EDGE', 'TARGET_HEIGHT'], 1080),
-  videoBitrate: opt('VIDEO_BITRATE', '6M'),
+  videoBitrate: opt('VIDEO_BITRATE', '3M'),
   audioBitrate: opt('AUDIO_BITRATE', '128k'),
   x264Preset: opt('X264_PRESET', 'faster'),
   x264Crf: num('X264_CRF', 21),

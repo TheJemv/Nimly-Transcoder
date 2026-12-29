@@ -157,7 +157,14 @@ al guardar. No hay que reiniciar nada.
 > Con `config.yml` en vez de token, el `ingress` es
 > `- hostname: media.platosmart.com` / `service: http://transcoder:8787`.
 
-### 3.6 Prueba manual
+### 3.6 Cachear segmentos en Cloudflare (recomendado)
+
+Cloudflare no cachea los `.ts` por defecto, así que cada viewer los baja del
+origen. Con una Cache Rule (`/storage/v1/object/sign/media-hls/*.ts`, ignorando
+el query string de los tokens) el edge los sirve y ahorrás ~85–90% del egress.
+Instrucciones paso a paso en [`docs/CLOUDFLARE_CACHE.md`](docs/CLOUDFLARE_CACHE.md).
+
+### 3.7 Prueba manual
 
 Ver la sección **6. Prueba manual** abajo.
 
@@ -335,9 +342,10 @@ En local: reemplazá el host por `http://127.0.0.1:8787`.
 | `HLS_BUCKET` | `media-hls` | Bucket de salida HLS. |
 | `MEDIA_API_PORT` | `8787` | Puerto de la Media API. |
 | `SIGNED_URL_TTL` | `21600` | TTL (s) de los signed URLs de segmentos. 6h. |
+| `PLAYLIST_CACHE_SECONDS` | `300` | Caché en memoria del playlist ya firmado. 0 = desactivada. |
 | `SEGMENT_PROXY` | `false` | `true` → la API hace stream de los `.ts` (solo valida firma+exp). |
 | `TARGET_SHORT_EDGE` | `1080` | Tope del lado **corto** (vertical → ancho, horizontal → alto). No hace upscale. `TARGET_HEIGHT` sigue como alias. |
-| `VIDEO_BITRATE` | `6M` | `-maxrate` (bufsize = 2×). Es CRF con tope. |
+| `VIDEO_BITRATE` | `3M` | `-maxrate` (bufsize = 2×). Es CRF con tope. |
 | `AUDIO_BITRATE` | `128k` | AAC. |
 | `X264_PRESET` | `faster` | preset de libx264. |
 | `X264_CRF` | `21` | CRF (menor = mejor calidad + más peso). |
@@ -359,7 +367,7 @@ En local: reemplazá el host por `http://127.0.0.1:8787`.
 2. HDR → filtro `zscale + tonemap` (Hable) → SDR BT.709. Si el proceso sale
    `!= 0` (build sin `libzimg`, filtro que falla) → **reintento con el filtro
    básico** `scale,format=yuv420p`.
-3. libx264 `preset veryfast`, `profile main`, `CRF 23`, `-maxrate 2M -bufsize 4M`.
+3. libx264 `preset faster`, `profile high`, `CRF 21`, `-maxrate 3M -bufsize 6M`.
    AAC 96k estéreo (audio opcional: posts sin audio no rompen).
 4. Keyframes cada `HLS_SEGMENT_SECONDS` (`-force_key_frames expr:gte(t,n_forced*4)`).
 5. HLS VOD: `-hls_time 4 -hls_playlist_type vod -hls_flags independent_segments
