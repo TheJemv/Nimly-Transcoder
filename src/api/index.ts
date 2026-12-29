@@ -16,6 +16,44 @@ import { downloadText, fetchObject, signUrls } from '../storage.ts';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SEGMENT_RE = /^seg_\d{3,}\.ts$/;
 
+// Caché en memoria del playlist YA firmado. Se consulta DESPUÉS de verificar
+// JWT + permiso (así una baja/expiración de acceso se respeta al instante) y
+// evita los 2 round-trips a Storage (downloadText + signUrls) en cada apertura.
+// Los signed URLs siguen válidos porque PLAYLIST_CACHE_SECONDS << SIGNED_URL_TTL.
+const PLAYLIST_CACHE_MAX = 500;
+interface PlaylistCacheEntry {
+  body: string;
+  expiresAt: number;
+}
+const playlistCache = new Map<string, PlaylistCacheEntry>();
+
+function getCachedPlaylist(key: string): string | null {
+  const e = playlistCache.get(key);
+  if (!e) return null;
+  if (e.expiresAt <= Date.now()) {
+    playlistCache.delete(key);
+    return null;
+  }
+  // Reinsertar para mantener orden LRU (Map preserva orden de inserción).
+  playlistCache.delete(key);
+  playlistCache.set(key, e);
+  return e.body;
+}
+
+function setCachedPlaylist(key: string, body: string): void {
+  if (config.playlistCacheSeconds <= 0) return;
+  playlistCache.delete(key);
+  playlistCache.set(key, {
+    body,
+    expiresAt: Date.now() + config.playlistCacheSeconds * 1000,
+  });
+  while (playlistCache.size > PLAYLIST_CACHE_MAX) {
+    const oldest = playlistCache.keys().next().value;
+    if (oldest === undefined) break;
+    playlistCache.delete(oldest);
+  }
+}
+
 const app = Fastify({ logger: false, disableRequestLogging: true, trustProxy: true });
 
 app.get('/health', async () => ({ status: 'ok' }));
@@ -45,22 +83,29 @@ app.get<{ Params: MediaParams }>('/media/:userId/:mediaId/index.m3u8', async (re
     return reply.code(403).send({ error: 'forbidden' });
   }
   const owner = access.owner ?? userId;
+  const cacheKey = `${owner}/${mediaId}`;
 
-  const playlist = await downloadText(config.hlsBucket, `${owner}/${mediaId}/index.m3u8`);
-  if (playlist == null) {
-    log.info('playlist.not_found', { uid: user.sub, mediaId, kind: access.kind, ms: Date.now() - t0 });
-    return reply.code(404).send({ error: 'not_found' });
+  let body = getCachedPlaylist(cacheKey);
+  const cacheHit = body != null;
+  if (body == null) {
+    const playlist = await downloadText(config.hlsBucket, `${owner}/${mediaId}/index.m3u8`);
+    if (playlist == null) {
+      log.info('playlist.not_found', { uid: user.sub, mediaId, kind: access.kind, ms: Date.now() - t0 });
+      return reply.code(404).send({ error: 'not_found' });
+    }
+
+    // Con SEGMENT_PROXY los segmentos quedan relativos y los resuelve el cliente
+    // contra la URL del playlist (-> caen en la ruta :segment de abajo).
+    body = config.segmentProxy ? playlist : await rewritePlaylist(playlist, owner, mediaId);
+    setCachedPlaylist(cacheKey, body);
   }
-
-  // Con SEGMENT_PROXY los segmentos quedan relativos y los resuelve el cliente
-  // contra la URL del playlist (-> caen en la ruta :segment de abajo).
-  const body = config.segmentProxy ? playlist : await rewritePlaylist(playlist, owner, mediaId);
 
   log.info('playlist.ok', {
     uid: user.sub,
     mediaId,
     kind: access.kind,
     proxy: config.segmentProxy,
+    cacheHit,
     ms: Date.now() - t0,
   });
 
